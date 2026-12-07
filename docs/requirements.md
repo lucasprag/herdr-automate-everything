@@ -67,16 +67,27 @@ The panel follows Orca's automations interface: a home page and a history page.
 
 ## Runs on another machine
 
-29. **A per-automation `machine`**, one of herdr-core's machines (`hc machine ls`). Unset means this Mac, as before. Scheduling, the overlap guard and history stay on this Mac; only the run executes on the machine.
+29. **A per-automation `machine`**, one of herdr-core's machines (`hc machine ls`). Unset means this Mac, as before. Scheduling, the overlap guard and history stay on this Mac; only the run executes on the machine (unless the machine schedules it, below).
 30. **Paths and environment are the machine's.** `command`, `cwd`, `repo`, `precheck`, `prompt_file` and worktrees resolve there, `~` being its home. Runs get the machine's own login environment plus the entry's `env`; this Mac's is never sent.
 31. **Scripts on a machine behave like local ones:** output and exit code in the run's record, and a timeout stops the script and everything it started on the machine.
 32. **Agent runs on a machine** open their space on it, and their worktrees, cleanup and stopping happen there.
 33. **An unreachable machine fails the run** with a note saying so. No retries; the next fire tries again.
 34. **The machine is checked and shown.** `check` and `set` refuse a machine hc doesn't know and warn when it's only offline. The machine shows in `list`, `show`, history and the panel.
 
+## Runs on other machines, defined here
+
+35. **Defined once, here.** An automation's `runs_on` lists where it runs: `local` and/or machines running automate-everything. No duplicates to keep in step: the definition lives in this machine's config only.
+36. **Each machine fires its own copy** with its own scheduler, so it doesn't depend on this Mac being awake. This Mac sends each machine the whole set of automations meant for it (`_sync-in`), replacing the last in one write; the machine loads them next to its own config and can't change them. Paths, environment, runs and history are the machine's.
+37. **Copies follow changes**: right after a change from the CLI or the panel, and the scheduler checks every minute (and resends every half hour). An offline machine keeps its last copy and gets the new one when it's back. Dropping a machine from `runs_on` removes its copy. An empty timezone is written in as this Mac's.
+38. **Never hangs.** `--on <machine>` runs any CLI command there (`hc exec`); a machine hc doesn't show as connected fails at once, and calls time out (10 s for reads, 30 s for changes). `machines --probe` says which machines run automate-everything and with which version, remembering ones seen before so an offline one still shows.
+39. **One line per automation in the panel**, with where it runs and its last run wherever it was; Run now runs it everywhere. A machine that can't be reached, or hasn't got the latest copy, is said so on the line. Automations a machine defines itself show after, marked, and a name defined in both places is flagged.
+40. **Checked where it runs.** `check` asks each machine in a `runs_on` how it sees its copies and reports the ones it can't run; the panel shows the error on the automation's line.
+41. **Versions.** Copies need protocol 2 on the machine (`status --json` reports `version`, `protocol`, `timezone` and `source_id`); an older one is shown as needing an update. A field it doesn't know makes its copy invalid there, with the error.
+42. **Unchanged when nothing runs elsewhere:** no `runs_on`, no copies, no hc calls; the same panel as before.
+
 ## Out of scope
 
-- Scheduling from another machine. The scheduler always runs on this Mac; running it on the remote itself is the answer for a Mac that sleeps.
+- Defining an automation on a machine and editing it from another (a machine's own automations are changed there, with `--on`).
 - RRULE schedules and presets; cron only.
 - Token and cost tracking per run (Orca shows it).
 - Herdr TUI `workflow:` and `session:`.
