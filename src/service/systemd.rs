@@ -49,8 +49,8 @@ ExecStart={exe} scheduler
 WorkingDirectory=~
 Restart=always
 RestartSec=10
-# Runs the scheduler started live in their own session and outlive a restart
-# or an update, as with launchd's AbandonProcessGroup on macOS.
+# Runs the scheduler starts keep going through a restart or an update, as
+# with launchd's AbandonProcessGroup on macOS.
 KillMode=process
 StandardOutput=append:{log}
 StandardError=append:{log}
