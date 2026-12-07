@@ -111,9 +111,7 @@ impl Host {
     /// The login shell the agent starts in.
     pub fn shell(&self) -> String {
         match self {
-            Host::Local => {
-                env::login_env().get("SHELL").cloned().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into())
-            }
+            Host::Local => env::shell_of(&env::login_env()),
             Host::Remote(r) => r.shell.clone(),
         }
     }
