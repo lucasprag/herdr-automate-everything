@@ -48,8 +48,16 @@ fn tag() -> String {
     }
     let t: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let _ = paths::ensure_state_dirs();
-    let _ = std::fs::write(&path, &t);
+    let _ = write_atomic(&path, t.as_bytes());
     t
+}
+
+/// Writes `path` whole or not at all: a temp file renamed into place, so a
+/// crash or a full disk mid-write never leaves it cut short.
+pub fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
 }
 
 fn hostname_id() -> String {
@@ -102,6 +110,7 @@ pub fn receive(source: &str, text: &str) -> Result<usize> {
     }
     let cfg = config::parse(text).context("the copy")?;
     let path = paths::received_dir().join(format!("{source}.toml"));
+    forget_older_ids(source);
     if cfg.slots.is_empty() {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
@@ -117,16 +126,35 @@ pub fn receive(source: &str, text: &str) -> Result<usize> {
     Ok(cfg.slots.len())
 }
 
+/// Removes what the same sender sent under another id. The id's hostname
+/// part can change (a Mac without a set HostName takes its name from the
+/// network) while its tag stays; the copy under the old id would otherwise
+/// stay, keep firing, and win over the new one.
+fn forget_older_ids(source: &str) {
+    let Some((_, tag)) = source.rsplit_once('-') else { return };
+    for (other, _) in received() {
+        if other != source && other.rsplit_once('-').map(|(_, t)| t) == Some(tag) {
+            let _ = std::fs::remove_file(paths::received_dir().join(format!("{other}.toml")));
+        }
+    }
+}
+
 /// The copy each machine should hold, from this machine's config text: its
 /// entries as written, without `runs_on` (there, it's theirs to fire) or
 /// `machine`, with this machine's timezone written in where there's none (an
 /// empty one means the scheduler's own).
 pub fn copies(text: &str, tz: &str) -> Result<BTreeMap<String, String>> {
     let table: toml::Table = toml::from_str(text).context("config is not valid TOML")?;
+    // An entry that's invalid here (a hand edit `set` would have refused)
+    // isn't sent: its copy, without `runs_on` and `machine`, could pass there.
+    let valid: std::collections::HashSet<String> = config::parse(text)?.valid().map(|a| a.name.clone()).collect();
     let mut per: BTreeMap<String, toml::Table> = BTreeMap::new();
     let Some(autos) = table.get("automations").and_then(|a| a.as_table()) else { return Ok(BTreeMap::new()) };
     for (name, value) in autos {
         let Some(entry) = value.as_table() else { continue };
+        if !valid.contains(name) {
+            continue;
+        }
         let places: Vec<String> = entry
             .get("runs_on")
             .and_then(|v| v.as_array())
@@ -165,7 +193,7 @@ fn load_sent() -> BTreeMap<String, Sent> {
 
 fn save_sent(s: &BTreeMap<String, Sent>) {
     let _ = paths::ensure_state_dirs();
-    let _ = std::fs::write(paths::sent_file(), serde_json::to_string_pretty(s).unwrap_or_default());
+    let _ = write_atomic(&paths::sent_file(), serde_json::to_string_pretty(s).unwrap_or_default().as_bytes());
 }
 
 /// FNV-1a: stable across builds, which `DefaultHasher` isn't.
@@ -186,17 +214,27 @@ pub struct Outcome {
 }
 
 /// Sends each machine its copy where it changed, failed last time, or is
-/// due again. A machine that's no longer in any `runs_on` gets an empty copy,
+/// due again. From the CLI (`cli`), only what changed, and nothing at all
+/// while the scheduler is sending: retries are the scheduler's, so a change
+/// never waits on a machine that's slow to answer. A machine that's no longer in any `runs_on` gets an empty copy,
 /// which removes the last one. Nothing to do (no `runs_on` anywhere, nothing
 /// sent before) costs no hc call.
-pub fn send() -> Result<Vec<Outcome>> {
+pub fn send(cli: bool) -> Result<Vec<Outcome>> {
     let tz = cron::system_tz().name();
     // Without the lock first, so the common case (nothing elsewhere) is cheap.
     if copies(&config::read_text()?, tz)?.is_empty() && load_sent().is_empty() {
         return Ok(Vec::new());
     }
     paths::ensure_state_dirs()?;
-    let _lock = FileLock::acquire(&paths::sync_lock())?;
+    let _lock = if cli {
+        // The scheduler's send rereads the config each minute: it sends this change next.
+        match FileLock::try_acquire(&paths::sync_lock())? {
+            Some(l) => l,
+            None => return Ok(Vec::new()),
+        }
+    } else {
+        FileLock::acquire(&paths::sync_lock())?
+    };
     // Both read under the lock, so a send that waited for another never
     // sends an older config than the one that went before it.
     let copies = copies(&config::read_text()?, tz)?;
@@ -218,7 +256,7 @@ pub fn send() -> Result<Vec<Outcome>> {
         let h = hash(&format!("{source}\n{text}"));
         let last = sent.get(&m).cloned().unwrap_or_default();
         let due = last.at.map(|t| now - t > Duration::minutes(RESEND_MINUTES)).unwrap_or(true);
-        if last.hash == h && last.error.is_none() && !due {
+        if last.hash == h && (cli || (last.error.is_none() && !due)) {
             out.push(Outcome { machine: m, result: None });
             continue;
         }
@@ -261,7 +299,7 @@ fn send_one(machine: &str, source: &str, text: &str) -> Result<usize> {
 /// After a change from the CLI: sends what changed and says, on stderr, what
 /// couldn't be (the scheduler keeps trying every minute).
 pub fn send_and_report() {
-    match send() {
+    match send(true) {
         Ok(outcomes) => {
             for o in outcomes {
                 if let Some(Err(e)) = o.result {
@@ -321,6 +359,15 @@ command = "uname"
                 config::Slot::Invalid(i) => panic!("{}", i.error),
             }
         }
+    }
+
+    #[test]
+    fn an_entry_invalid_here_is_not_sent() {
+        // `machine` with a remote `runs_on` is refused here; its copy, without
+        // both, would pass there.
+        let text = "[automations.x]\nkind = \"script\"\nschedule = \"* * * * *\"\nruns_on = [\"local\", \"lab\"]\nmachine = \"box\"\ncommand = \"true\"\n";
+        assert!(copies(text, "UTC").unwrap().is_empty());
+        assert_eq!(copies(TEXT, "UTC").unwrap().len(), 2);
     }
 
     #[test]

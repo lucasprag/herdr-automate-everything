@@ -156,7 +156,7 @@ fn send_copies(sending: &Arc<AtomicBool>) {
     }
     let sending = sending.clone();
     std::thread::spawn(move || {
-        match crate::sync::send() {
+        match crate::sync::send(false) {
             Ok(outcomes) => {
                 for o in outcomes {
                     match o.result {
@@ -218,7 +218,11 @@ pub fn serve() -> Result<()> {
 
         // Runs started before an exec (below) are still this pid's children
         // but no thread waits on them any more; reap them here.
-        while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
+        // Not while copies are being sent: that thread waits on its own hc
+        // child, which this would take from it.
+        if !sending.load(Ordering::SeqCst) {
+            while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
+        }
 
         // A new binary takes over in place, keeping the pid. Exiting and
         // leaving the restart to launchd's KeepAlive isn't reliable: launchd

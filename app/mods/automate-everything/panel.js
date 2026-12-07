@@ -203,7 +203,8 @@ export class Panel {
       } while (r.again);
       r.busy = false;
       // Something running there: look again soon, so its end shows when it happens.
-      if (!r.soon && r.items?.some((i) => i.status === "running")) {
+      // Not while it's unreachable: its last answer may still show a run.
+      if (!r.soon && r.reachable && r.items?.some((i) => i.status === "running")) {
         r.soon = true;
         cx.timer.after(RUNNING_MS, (cx) => {
           r.soon = false;
@@ -241,6 +242,7 @@ export class Panel {
           ? `automate-everything on ${place} is too old to run this: update it there`
           : r.reachable === false
             ? `${place} is unreachable: it runs this from the last copy it got`
+            : this.scheduler?.sent?.[place]?.error ? `Couldn't send ${place} the latest copy: ${this.scheduler.sent[place].error}`
             : r.items && !copy ? `Not on ${place} yet: it's sent within a minute`
               : copy?.error ? `Can't run on ${place}: ${copy.error}` : null;
       return { place, item: copy ?? null, problem };

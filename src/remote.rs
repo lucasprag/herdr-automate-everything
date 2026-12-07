@@ -240,7 +240,7 @@ fn remember(v: &mut [Value]) {
     }
     if seen != before {
         let _ = paths::ensure_state_dirs();
-        let _ = std::fs::write(&path, serde_json::to_string_pretty(&seen).unwrap_or_default());
+        let _ = crate::sync::write_atomic(&path, serde_json::to_string_pretty(&seen).unwrap_or_default().as_bytes());
     }
 }
 
