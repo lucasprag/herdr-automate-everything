@@ -1,6 +1,6 @@
 ---
 name: automate-everything
-description: Scheduled scripts and agent runs on this computer, macOS or Linux (automate-everything, the Herdr Automations panel), not Orca or cloud routines. Use to schedule something recurring here, to check on automations (is the scheduler up, what ran, why a run failed or was skipped), or to change one (schedule, prompt, pause, resume, run now, delete), here or on other herdr-core machines (`runs_on`, `--on`).
+description: Scheduled scripts and agent runs on this computer, macOS or Linux (automate-everything, the Herdr Automations panel), not cloud routines. Use to schedule something recurring here, to check on automations (is the scheduler up, what ran, why a run failed or was skipped), or to change one (schedule, prompt, pause, resume, run now, delete), here or on other herdr-core machines (`runs_on`, `--on`).
 ---
 
 # Automations
@@ -46,4 +46,3 @@ What a run's status means:
 
 `pause` keeps the entry and its history. `delete --yes` removes both, so confirm with the user first (`--keep-history` removes only the entry). Add `--on <machine>` for an entry another machine schedules.
 
-Entries ported from Orca start paused. Before resuming one, check that Orca no longer fires it (`orca automations list`); otherwise it runs twice.
